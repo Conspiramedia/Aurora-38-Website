@@ -732,6 +732,83 @@ function showErrorModal(message) {
 }
 
 // =============================================================================
+// ИСТОЧНИК ЗАЯВКИ: UTM-метки и yclid
+// =============================================================================
+// Метки приходят в адресной строке при переходе с рекламы и теряются, как
+// только посетитель уходит на другую страницу сайта. Поэтому сохраняем их
+// в sessionStorage при первом визите и подставляем в каждую форму скрытыми
+// полями — иначе в заявке не видно, откуда пришёл клиент.
+
+const TRACKING_KEYS = [
+  'utm_source', 'utm_medium', 'utm_campaign',
+  'utm_content', 'utm_term', 'yclid', 'gclid'
+];
+const TRACKING_STORE = 'aurora_tracking';
+
+function captureTrackingParams() {
+  let saved = {};
+  try {
+    saved = JSON.parse(sessionStorage.getItem(TRACKING_STORE) || '{}');
+  } catch (e) {
+    saved = {};
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  let changed = false;
+
+  TRACKING_KEYS.forEach((key) => {
+    const value = params.get(key);
+    // Первая метка в сессии побеждает: если человек пришёл с рекламы,
+    // а потом вернулся из закладок, источником всё равно считаем рекламу.
+    if (value && !saved[key]) {
+      saved[key] = value.slice(0, 200);
+      changed = true;
+    }
+  });
+
+  // Источник перехода пишем один раз за сессию и только для внешних ссылок.
+  if (!saved.referrer && document.referrer) {
+    try {
+      const ref = new URL(document.referrer);
+      if (ref.hostname !== window.location.hostname) {
+        saved.referrer = document.referrer.slice(0, 200);
+        changed = true;
+      }
+    } catch (e) {
+      // Некорректный referrer игнорируем
+    }
+  }
+
+  if (changed) {
+    try {
+      sessionStorage.setItem(TRACKING_STORE, JSON.stringify(saved));
+    } catch (e) {
+      // Приватный режим или переполненное хранилище — не критично:
+      // метки просто не переживут переход на другую страницу.
+    }
+  }
+
+  return saved;
+}
+
+function attachTrackingFields(form) {
+  const tracking = captureTrackingParams();
+  tracking.page = window.location.pathname;
+
+  Object.keys(tracking).forEach((key) => {
+    if (!tracking[key]) return;
+    let field = form.querySelector('input[name="' + key + '"]');
+    if (!field) {
+      field = document.createElement('input');
+      field.type = 'hidden';
+      field.name = key;
+      form.appendChild(field);
+    }
+    field.value = tracking[key];
+  });
+}
+
+// =============================================================================
 // МОДАЛЬНОЕ ОКНО УСПЕШНОЙ ОТПРАВКИ ФОРМЫ
 // =============================================================================
 
@@ -814,6 +891,10 @@ function initSuccessModal() {
       form.appendChild(trap);
     }
 
+    // Источник заявки: UTM-метки, yclid и страница отправки.
+    // Добавляем при инициализации и обновляем перед отправкой.
+    attachTrackingFields(form);
+
     // Антиспам (time-trap): засекаем время появления формы.
     // Боты заполняют и отправляют форму мгновенно — реальному человеку
     // нужно хотя бы несколько секунд.
@@ -857,6 +938,8 @@ function initSuccessModal() {
           openSuccessModal();
         }
         form.reset();
+        // reset() стирает и скрытые поля — возвращаем метки источника
+        attachTrackingFields(form);
         // Сбрасываем таймеры на случай повторной отправки человеком
         form._renderTime = Date.now();
         form._interacted = false;
@@ -887,6 +970,10 @@ function initSuccessModal() {
           phoneError.style.display = 'none';
         }
       }
+
+      // Обновляем метки источника прямо перед сбором данных:
+      // форма могла быть инициализирована до того, как метки попали в сессию.
+      attachTrackingFields(form);
 
       const formData = new FormData(form);
       const action = form.getAttribute('action');
