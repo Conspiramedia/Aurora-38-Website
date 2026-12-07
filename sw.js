@@ -1,6 +1,6 @@
 // Service Worker для Aurora 38
 // Версия кэша - изменяйте при обновлении ресурсов
-const CACHE_VERSION = 'aurora-v2';
+const CACHE_VERSION = 'aurora-v3';
 const CACHE_NAME = `${CACHE_VERSION}::static`;
 
 // Критические ресурсы для кэширования
